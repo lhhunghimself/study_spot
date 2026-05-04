@@ -21,6 +21,9 @@ from flask import (
     Flask, render_template, request, redirect, url_for, session, flash, g,
     send_from_directory, abort,
 )
+from flask_login import (
+    LoginManager, UserMixin, login_user, logout_user, current_user, login_required,
+)
 from sqlmodel import SQLModel, Field, Session, create_engine, select
 from sqlalchemy import Column, JSON, UniqueConstraint
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -51,7 +54,10 @@ S3_CONTENT_DIR = Path(__file__).parent / "S3_content"
 # Database model
 # ---------------------------------------------------------------------------
 
-class User(SQLModel, table=True):
+class User(SQLModel, UserMixin, table=True):
+    """User account. UserMixin gives Flask-Login what it needs:
+    is_authenticated, is_active, is_anonymous, get_id().
+    """
     __tablename__ = "users"
 
     id: int | None = Field(default=None, primary_key=True)
@@ -144,16 +150,25 @@ def close_db_session(exception=None):
         db_session.close()
 
 
-# Make `user` available in every Flask-rendered template (login page, register
-# page, about page, placeholder). Static files served from S3_content/ don't
-# go through templates, so this only affects Jinja2-rendered pages.
-@app.context_processor
-def inject_user():
-    user = None
-    if "user_id" in session:
-        db = get_db_session()
-        user = db.get(User, session["user_id"])
-    return {"user": user}
+# ---------------------------------------------------------------------------
+# Flask-Login setup
+#
+# Replaces the manual session["user_id"] pattern from Week 5. Flask-Login
+# provides current_user globally, plus @login_required, login_user(),
+# logout_user(). The user-loader callback restores `current_user` from
+# the session cookie on every request.
+# ---------------------------------------------------------------------------
+
+login_manager = LoginManager(app)
+login_manager.login_view = "login"  # where to redirect anonymous users
+
+
+@login_manager.user_loader
+def load_user(user_id):
+    """Flask-Login calls this on every request to recover the user from the
+    session cookie. user_id is whatever User.get_id() returned (a string)."""
+    db = get_db_session()
+    return db.get(User, int(user_id))
 
 
 # ---------------------------------------------------------------------------
@@ -220,8 +235,9 @@ def register():
     db.commit()
     db.refresh(user)
 
-    # Log them in immediately after registration.
-    session["user_id"] = user.id
+    # Refactored from session["user_id"] = user.id — Flask-Login handles
+    # the session cookie internally. Same effect, cleaner API.
+    login_user(user)
     return redirect(url_for("home"))
 
 
@@ -241,17 +257,15 @@ def login():
         flash("Invalid username or password.")
         return redirect(url_for("login"))
 
-    # Set the session. The browser will receive a cookie that's a signed
-    # version of {"user_id": <id>}. On every subsequent request, the
-    # browser sends this cookie; Flask validates the signature and gives
-    # us back the user_id.
-    session["user_id"] = user.id
+    login_user(user)
     return redirect(url_for("home"))
 
 
 @app.route("/logout", methods=["POST"])
 def logout():
-    session.pop("user_id", None)
+    # logout_user() removes the user-related session keys cleanly.
+    # If we had other session data (theme, language) it would survive.
+    logout_user()
     return redirect(url_for("home"))
 
 
