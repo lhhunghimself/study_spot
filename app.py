@@ -14,11 +14,14 @@ This file is meant to be readable top-to-bottom. No Blueprints, no app factory,
 no advanced Flask patterns. Just enough to teach the architecture.
 """
 
+import json
 import os
 from datetime import datetime, timezone
 from pathlib import Path
+
+import requests
 from flask import (
-    Flask, render_template, request, redirect, url_for, session, flash, g,
+    Flask, render_template, request, redirect, url_for, session, flash, g, jsonify,
     send_from_directory, abort,
 )
 from flask_login import (
@@ -274,6 +277,151 @@ def about():
     # Each team replaces this content with their own About page (see
     # the assignment instructions in README.md).
     return render_template("about.html")
+
+
+# ---------------------------------------------------------------------------
+# Cafe routes — Week 6 (Devon)
+# CONTRACTS.md section 3
+# ---------------------------------------------------------------------------
+
+@app.route("/cafes")
+def cafes_list():
+    """Browse cafes. Optional filters: ?q=<location>, ?tags=wifi,outlets (AND)."""
+    q = request.args.get("q", "").strip()
+    tags_raw = request.args.get("tags", "").strip()
+    requested_tags = [t.strip() for t in tags_raw.split(",") if t.strip()]
+
+    db = get_db_session()
+
+    # If a search query is present, hit Nominatim to populate the cache.
+    if q:
+        try:
+            _populate_cafes_from_nominatim(q, db)
+        except _NominatimError as e:
+            flash(e.message)
+
+    # Fetch cafes from DB. Default: 50 most recent.
+    cafes = db.exec(select(Cafe).order_by(Cafe.created_at.desc()).limit(50)).all()
+
+    # Compute aggregate tags + average stars for each cafe.
+    cafe_tags = {}
+    cafe_avg_stars = {}
+    cafe_rating_counts = {}
+    for cafe in cafes:
+        ratings = db.exec(select(Rating).where(Rating.cafe_id == cafe.id)).all()
+        tag_set = set()
+        for r in ratings:
+            tag_set.update(r.tags or [])
+        cafe_tags[cafe.id] = sorted(tag_set)
+        cafe_rating_counts[cafe.id] = len(ratings)
+        cafe_avg_stars[cafe.id] = (
+            round(sum(r.stars for r in ratings) / len(ratings), 1) if ratings else None
+        )
+
+    # AND-semantics tag filter
+    if requested_tags:
+        cafes = [c for c in cafes if all(t in cafe_tags[c.id] for t in requested_tags)]
+
+    return render_template(
+        "cafes_list.html",
+        cafes=cafes,
+        cafe_tags=cafe_tags,
+        cafe_avg_stars=cafe_avg_stars,
+        cafe_rating_counts=cafe_rating_counts,
+        q=q,
+        requested_tags=requested_tags,
+        valid_tags=sorted(VALID_TAGS),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Internal API: Nominatim search proxy (CONTRACTS.md /api/cafes/search)
+# ---------------------------------------------------------------------------
+
+class _NominatimError(Exception):
+    """Internal error raised when Nominatim fails. .code is the contract error
+    string (rate_limited / timeout / upstream_invalid). .message is user-facing."""
+
+    def __init__(self, code, message):
+        self.code = code
+        self.message = message
+        super().__init__(message)
+
+
+def _populate_cafes_from_nominatim(query, db):
+    """Hit Nominatim, insert any new cafes into the DB. Raises _NominatimError on failure."""
+    try:
+        response = requests.get(
+            "https://nominatim.openstreetmap.org/search",
+            params={"q": query, "format": "json", "limit": 10},
+            headers={"User-Agent": "StudySpot-Course506/1.0"},
+            timeout=5,
+        )
+    except requests.Timeout:
+        raise _NominatimError("timeout", "Search timed out. Try again in a moment.")
+    except requests.RequestException:
+        raise _NominatimError("upstream_invalid", "Search failed. Try again.")
+
+    if response.status_code == 429:
+        raise _NominatimError("rate_limited", "Search temporarily unavailable. Try again in a few seconds.")
+
+    if response.status_code != 200:
+        raise _NominatimError("upstream_invalid", "Search returned unexpected response.")
+
+    try:
+        results = response.json()
+    except (json.JSONDecodeError, ValueError):
+        raise _NominatimError("upstream_invalid", "Search returned malformed data.")
+
+    if not isinstance(results, list):
+        raise _NominatimError("upstream_invalid", "Search returned unexpected shape.")
+
+    # Insert new cafes (lookup by osm_id). Don't filter by Nominatim category
+    # in Week 6 — any result counts as a cafe-candidate.
+    for item in results:
+        osm_id = str(item.get("osm_id", ""))
+        if not osm_id:
+            continue
+        existing = db.exec(select(Cafe).where(Cafe.osm_id == osm_id)).first()
+        if existing is not None:
+            continue
+        try:
+            lat = float(item.get("lat", 0))
+            lon = float(item.get("lon", 0))
+        except (TypeError, ValueError):
+            continue
+        cafe = Cafe(
+            osm_id=osm_id,
+            name=item.get("display_name", "Unknown")[:200],
+            address=item.get("display_name", "")[:500] or None,
+            lat=lat,
+            lon=lon,
+        )
+        db.add(cafe)
+    db.commit()
+
+
+@app.route("/api/cafes/search")
+def api_cafes_search():
+    """JSON endpoint. Wraps Nominatim with the contract's error envelope."""
+    q = request.args.get("q", "").strip()
+    if not q:
+        return jsonify({"results": [], "error": None}), 200
+
+    db = get_db_session()
+    try:
+        _populate_cafes_from_nominatim(q, db)
+    except _NominatimError as e:
+        return jsonify({"results": [], "error": e.code, "message": e.message}), 503
+
+    cafes = db.exec(select(Cafe).order_by(Cafe.created_at.desc()).limit(10)).all()
+    return jsonify({
+        "results": [
+            {"id": c.id, "name": c.name, "address": c.address, "lat": c.lat, "lon": c.lon}
+            for c in cafes
+        ],
+        "error": None,
+    }), 200
 
 
 # ---------------------------------------------------------------------------
