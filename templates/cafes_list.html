@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+
+{% block title %}Cafes — StudySpot{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col">
+        <h1>Find a study spot</h1>
+        <p class="text-muted">Search by location, filter by what matters to you.</p>
+    </div>
+</div>
+
+<!-- Search form -->
+<form action="/cafes" method="GET" class="mb-4">
+    <div class="row g-2 align-items-end">
+        <div class="col-md-6">
+            <label for="q" class="form-label">Where to look</label>
+            <input
+                type="text"
+                class="form-control"
+                id="q"
+                name="q"
+                placeholder="Vancouver, BC"
+                value="{{ q }}"
+            >
+        </div>
+        <div class="col-md-2">
+            <button type="submit" class="btn btn-primary w-100">Search</button>
+        </div>
+    </div>
+
+    <!-- Tag filters: render as checkboxes that submit on change -->
+    <div class="mt-3">
+        <label class="form-label d-block">Filter by tag</label>
+        {% for tag in valid_tags %}
+        <div class="form-check form-check-inline">
+            <input
+                class="form-check-input"
+                type="checkbox"
+                id="tag-{{ tag }}"
+                name="tags"
+                value="{{ tag }}"
+                {% if tag in requested_tags %}checked{% endif %}
+            >
+            <label class="form-check-label" for="tag-{{ tag }}">{{ tag.replace('_', ' ') }}</label>
+        </div>
+        {% endfor %}
+        <p class="form-text">All selected tags must be present (AND).</p>
+    </div>
+</form>
+
+<!-- Results -->
+{% if cafes %}
+<div class="row">
+    {% for cafe in cafes %}
+    <div class="col-md-6 mb-3">
+        <div class="card h-100">
+            <div class="card-body">
+                <h5 class="card-title">
+                    <a href="{{ url_for('cafe_detail', cafe_id=cafe.id) }}" class="text-decoration-none">
+                        {{ cafe.name }}
+                    </a>
+                </h5>
+                <p class="card-text text-muted small">{{ cafe.address }}</p>
+
+                {% if cafe_avg_stars[cafe.id] is not none %}
+                <p class="card-text">
+                    <strong>{{ cafe_avg_stars[cafe.id] }}★</strong>
+                    <span class="text-muted">({{ cafe_rating_counts[cafe.id] }} rating{{ 's' if cafe_rating_counts[cafe.id] != 1 }})</span>
+                </p>
+                {% else %}
+                <p class="card-text text-muted small">No ratings yet</p>
+                {% endif %}
+
+                {% if cafe_tags[cafe.id] %}
+                <p class="card-text">
+                    {% for tag in cafe_tags[cafe.id] %}
+                    <span class="badge bg-secondary">{{ tag.replace('_', ' ') }}</span>
+                    {% endfor %}
+                </p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<div class="alert alert-light border">
+    No cafes found. Try a search like "Vancouver, BC" or remove tag filters.
+</div>
+{% endif %}
+{% endblock %}
