@@ -22,6 +22,7 @@ from flask import (
     send_from_directory, abort,
 )
 from sqlmodel import SQLModel, Field, Session, create_engine, select
+from sqlalchemy import Column, JSON, UniqueConstraint
 from werkzeug.security import generate_password_hash, check_password_hash
 
 # ---------------------------------------------------------------------------
@@ -56,6 +57,69 @@ class User(SQLModel, table=True):
     id: int | None = Field(default=None, primary_key=True)
     username: str = Field(unique=True, index=True, max_length=80)
     password_hash: str = Field(max_length=255)
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+# ---------------------------------------------------------------------------
+# Tag enum (CONTRACTS.md section 2)
+# ---------------------------------------------------------------------------
+
+VALID_TAGS = {"wifi", "outlets", "quiet", "late_hours", "seating", "outdoor"}
+
+
+def parse_and_validate_tags(raw):
+    """Parse tag input from a form. Returns validated list, or raises ValueError.
+
+    Accepts either:
+      - A list of strings (from `request.form.getlist("tags")` — multiple
+        checkboxes with name="tags")
+      - A comma-separated string (from a single text input or test fixtures)
+      - Empty / None — returns empty list
+    """
+    if not raw:
+        return []
+    if isinstance(raw, list):
+        tags = [t.strip() for t in raw if t and t.strip()]
+    else:
+        tags = [t.strip() for t in raw.split(",") if t.strip()]
+    invalid = [t for t in tags if t not in VALID_TAGS]
+    if invalid:
+        raise ValueError(f"Invalid tag(s): {', '.join(invalid)}")
+    return tags
+
+
+# ---------------------------------------------------------------------------
+# New models — Cafe (cached from Nominatim) and Rating
+# ---------------------------------------------------------------------------
+
+class Cafe(SQLModel, table=True):
+    """Cached entry from Nominatim. Never refreshed in Week 6 (known limitation)."""
+    __tablename__ = "cafes"
+
+    id: int | None = Field(default=None, primary_key=True)
+    osm_id: str = Field(unique=True, index=True, max_length=50)
+    name: str = Field(max_length=200)
+    address: str | None = Field(default=None, max_length=500)
+    lat: float
+    lon: float
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class Rating(SQLModel, table=True):
+    """A user's rating of a cafe. UNIQUE(user_id, cafe_id) — one per pair."""
+    __tablename__ = "ratings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "cafe_id", name="uq_ratings_user_cafe"),
+    )
+
+    id: int | None = Field(default=None, primary_key=True)
+    user_id: int = Field(foreign_key="users.id", index=True)
+    cafe_id: int = Field(foreign_key="cafes.id", index=True)
+    stars: int = Field(ge=1, le=5)
+    review: str | None = Field(default=None, max_length=1000)
+    # tags is a JSON array of strings. The JSON column type comes from
+    # SQLAlchemy directly — SQLModel doesn't ship a built-in JSON Field shortcut.
+    tags: list[str] = Field(default_factory=list, sa_column=Column(JSON, nullable=False, default=list))
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
