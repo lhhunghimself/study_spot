@@ -1,0 +1,114 @@
+{% extends "base.html" %}
+
+{% block title %}{{ cafe.name }} — StudySpot{% endblock %}
+
+{% block content %}
+<div class="row mb-4">
+    <div class="col">
+        <h1>{{ cafe.name }}</h1>
+        <p class="text-muted">{{ cafe.address }}</p>
+
+        {% if avg_stars is not none %}
+        <p>
+            <strong>{{ avg_stars }}★</strong>
+            <span class="text-muted">({{ ratings|length }} rating{{ 's' if ratings|length != 1 }})</span>
+        </p>
+        {% endif %}
+
+        {% if aggregate_tags %}
+        <p>
+            {% for tag in aggregate_tags %}
+            <span class="badge bg-secondary">{{ tag.replace('_', ' ') }}</span>
+            {% endfor %}
+        </p>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Rate this cafe — only for logged-in users who haven't rated yet -->
+{% if current_user.is_authenticated and not user_rating %}
+<div class="card mb-4">
+    <div class="card-body">
+        <h5 class="card-title">Rate this cafe</h5>
+        <form action="{{ url_for('cafe_rate', cafe_id=cafe.id) }}" method="POST" data-disable-on-submit>
+            <div class="mb-3">
+                <label for="stars" class="form-label">Stars (1–5)</label>
+                <input type="number" class="form-control" id="stars" name="stars"
+                       min="1" max="5" required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Tags</label>
+                {% for tag in valid_tags %}
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox"
+                           id="rate-tag-{{ tag }}"
+                           name="tags"
+                           value="{{ tag }}">
+                    <label class="form-check-label" for="rate-tag-{{ tag }}">
+                        {{ tag.replace('_', ' ') }}
+                    </label>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div class="mb-3">
+                <label for="review" class="form-label">Review (optional)</label>
+                <textarea class="form-control" id="review" name="review" rows="3"></textarea>
+            </div>
+
+            <button type="submit" class="btn btn-primary">Submit rating</button>
+        </form>
+    </div>
+</div>
+{% elif current_user.is_authenticated and user_rating %}
+<div class="alert alert-info">
+    You've already rated this cafe.
+    <a href="{{ url_for('cafe_edit_rating', cafe_id=cafe.id) }}">Edit your rating</a>
+</div>
+{% else %}
+<div class="alert alert-light border">
+    <a href="{{ url_for('login') }}">Log in</a> to rate this cafe.
+</div>
+{% endif %}
+
+<!-- Existing ratings -->
+<h3>Recent ratings</h3>
+{% if ratings %}
+<div class="list-group">
+    {% for rating in ratings %}
+    <div class="list-group-item">
+        <div class="d-flex justify-content-between align-items-start">
+            <div>
+                <strong>{{ username_by_id[rating.user_id] }}</strong>
+                <span class="text-warning">{{ rating.stars }}★</span>
+                <span class="text-muted small ms-2">{{ rating.created_at.strftime('%b %d, %Y') }}</span>
+            </div>
+            {% if current_user.is_authenticated and rating.user_id == current_user.id %}
+            <div>
+                <a href="{{ url_for('cafe_edit_rating', cafe_id=cafe.id) }}" class="btn btn-sm btn-outline-secondary">Edit</a>
+                <form action="{{ url_for('cafe_delete_rating', cafe_id=cafe.id) }}" method="POST" class="d-inline">
+                    <button type="submit" class="btn btn-sm btn-outline-danger">Delete</button>
+                </form>
+            </div>
+            {% endif %}
+        </div>
+
+        {% if rating.review %}
+        <p class="mt-2 mb-2">{{ rating.review }}</p>
+        {% endif %}
+
+        {% if rating.tags %}
+        <div>
+            {% for tag in rating.tags %}
+            <span class="badge bg-light text-dark border">{{ tag.replace('_', ' ') }}</span>
+            {% endfor %}
+        </div>
+        {% endif %}
+    </div>
+    {% endfor %}
+</div>
+{% else %}
+<p class="text-muted">No ratings yet — be the first.</p>
+{% endif %}
+{% endblock %}
