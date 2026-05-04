@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+
+{% block title %}Edit your rating — {{ cafe.name }}{% endblock %}
+
+{% block content %}
+<div class="row">
+    <div class="col-md-8">
+        <h1>Edit your rating</h1>
+        <p class="text-muted"><strong>{{ cafe.name }}</strong> — {{ cafe.address }}</p>
+
+        <form action="{{ url_for('cafe_edit_rating', cafe_id=cafe.id) }}" method="POST" data-disable-on-submit>
+            <div class="mb-3">
+                <label for="stars" class="form-label">Stars (1–5)</label>
+                <input type="number" class="form-control" id="stars" name="stars"
+                       min="1" max="5" value="{{ rating.stars }}" required>
+            </div>
+
+            <div class="mb-3">
+                <label class="form-label">Tags</label>
+                {% for tag in valid_tags %}
+                <div class="form-check form-check-inline">
+                    <input class="form-check-input" type="checkbox"
+                           id="edit-tag-{{ tag }}"
+                           name="tags"
+                           value="{{ tag }}"
+                           {% if tag in rating.tags %}checked{% endif %}>
+                    <label class="form-check-label" for="edit-tag-{{ tag }}">
+                        {{ tag.replace('_', ' ') }}
+                    </label>
+                </div>
+                {% endfor %}
+            </div>
+
+            <div class="mb-3">
+                <label for="review" class="form-label">Review (optional)</label>
+                <textarea class="form-control" id="review" name="review" rows="3">{{ rating.review or '' }}</textarea>
+            </div>
+
+            <button type="submit" class="btn btn-primary">Save changes</button>
+            <a href="{{ url_for('cafe_detail', cafe_id=cafe.id) }}" class="btn btn-link">Cancel</a>
+        </form>
+    </div>
+</div>
+{% endblock %}
