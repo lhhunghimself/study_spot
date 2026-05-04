@@ -85,8 +85,9 @@ def test_ratings_has_unique_constraint_on_user_and_cafe():
 
 def test_flask_login_is_initialized():
     """The app has Flask-Login initialized — auth has been refactored from raw session."""
-    # Flask-Login attaches itself to app.extensions
-    assert "login_manager" in app.extensions, (
+    # Flask-Login attaches a `login_manager` attribute to the app when
+    # LoginManager(app) is called. That's the public API for verifying setup.
+    assert hasattr(app, "login_manager"), (
         "LoginManager not initialized — auth still uses raw session?"
     )
 
