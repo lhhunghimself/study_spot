@@ -377,6 +377,131 @@ def cafe_detail(cafe_id):
     )
 
 
+@app.route("/cafes/<int:cafe_id>/rate", methods=["POST"])
+@login_required
+def cafe_rate(cafe_id):
+    """Submit a new rating. If user already has one, redirect to edit form."""
+    db = get_db_session()
+    cafe = db.get(Cafe, cafe_id)
+    if cafe is None:
+        abort(404)
+
+    # If the user already has a rating, send them to the edit form instead
+    # of silently overwriting.
+    existing = db.exec(
+        select(Rating).where(Rating.cafe_id == cafe_id, Rating.user_id == current_user.id)
+    ).first()
+    if existing is not None:
+        return redirect(url_for("cafe_edit_rating", cafe_id=cafe_id))
+
+    # Validate stars
+    try:
+        stars = int(request.form.get("stars", "0"))
+    except ValueError:
+        stars = 0
+    if not (1 <= stars <= 5):
+        flash("Stars must be between 1 and 5.")
+        return redirect(url_for("cafe_detail", cafe_id=cafe_id))
+
+    # Validate tags. Forms with checkboxes send multiple `tags` values,
+    # while tests sometimes send a single comma-separated string. Try the
+    # multi-value list first; if it has only one item that contains a comma,
+    # fall through to comma parsing.
+    raw_tags = request.form.getlist("tags")
+    if len(raw_tags) == 1 and "," in raw_tags[0]:
+        raw_tags = raw_tags[0]
+    try:
+        tags = parse_and_validate_tags(raw_tags)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("cafe_detail", cafe_id=cafe_id))
+
+    review = request.form.get("review", "").strip() or None
+
+    rating = Rating(
+        user_id=current_user.id,
+        cafe_id=cafe_id,
+        stars=stars,
+        review=review,
+        tags=tags,
+    )
+    db.add(rating)
+    db.commit()
+    flash("Rating saved.")
+    return redirect(url_for("cafe_detail", cafe_id=cafe_id))
+
+
+@app.route("/cafes/<int:cafe_id>/edit-rating", methods=["GET", "POST"])
+@login_required
+def cafe_edit_rating(cafe_id):
+    """Edit (GET = form, POST = save) the current user's rating of this cafe.
+
+    Per CONTRACTS.md: 404 if the cafe doesn't exist OR the user has no rating
+    here. Same response either way — non-owner can't distinguish.
+    """
+    db = get_db_session()
+    cafe = db.get(Cafe, cafe_id)
+    if cafe is None:
+        abort(404)
+
+    rating = db.exec(
+        select(Rating).where(Rating.cafe_id == cafe_id, Rating.user_id == current_user.id)
+    ).first()
+    if rating is None:
+        abort(404)
+
+    if request.method == "GET":
+        return render_template(
+            "edit_rating_form.html",
+            cafe=cafe,
+            rating=rating,
+            valid_tags=sorted(VALID_TAGS),
+        )
+
+    # POST: validate and update in place.
+    try:
+        stars = int(request.form.get("stars", "0"))
+    except ValueError:
+        stars = 0
+    if not (1 <= stars <= 5):
+        flash("Stars must be between 1 and 5.")
+        return redirect(url_for("cafe_edit_rating", cafe_id=cafe_id))
+
+    raw_tags = request.form.getlist("tags")
+    if len(raw_tags) == 1 and "," in raw_tags[0]:
+        raw_tags = raw_tags[0]
+    try:
+        tags = parse_and_validate_tags(raw_tags)
+    except ValueError as e:
+        flash(str(e))
+        return redirect(url_for("cafe_edit_rating", cafe_id=cafe_id))
+
+    rating.stars = stars
+    rating.review = request.form.get("review", "").strip() or None
+    rating.tags = tags
+    db.add(rating)
+    db.commit()
+    flash("Rating updated.")
+    return redirect(url_for("cafe_detail", cafe_id=cafe_id))
+
+
+@app.route("/cafes/<int:cafe_id>/delete-rating", methods=["POST"])
+@login_required
+def cafe_delete_rating(cafe_id):
+    """Delete the current user's rating. 404 if no such rating."""
+    db = get_db_session()
+    rating = db.exec(
+        select(Rating).where(Rating.cafe_id == cafe_id, Rating.user_id == current_user.id)
+    ).first()
+    if rating is None:
+        abort(404)
+
+    db.delete(rating)
+    db.commit()
+    flash("Rating deleted.")
+    return redirect(url_for("cafe_detail", cafe_id=cafe_id))
+
+
 # ---------------------------------------------------------------------------
 # Internal API: Nominatim search proxy (CONTRACTS.md /api/cafes/search)
 # ---------------------------------------------------------------------------
