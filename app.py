@@ -334,6 +334,49 @@ def cafes_list():
     )
 
 
+@app.route("/cafes/<int:cafe_id>")
+def cafe_detail(cafe_id):
+    """Single cafe + its ratings (most recent first, capped 20)."""
+    db = get_db_session()
+    cafe = db.get(Cafe, cafe_id)
+    if cafe is None:
+        abort(404)
+
+    ratings = db.exec(
+        select(Rating).where(Rating.cafe_id == cafe_id).order_by(Rating.created_at.desc()).limit(20)
+    ).all()
+
+    # Map user_id → username for display (avoid N+1 by fetching all in one go)
+    user_ids = list({r.user_id for r in ratings})
+    users = db.exec(select(User).where(User.id.in_(user_ids))).all() if user_ids else []
+    username_by_id = {u.id: u.username for u in users}
+
+    # Aggregated tags (union across ratings) and average stars
+    tag_set = set()
+    for r in ratings:
+        tag_set.update(r.tags or [])
+    aggregate_tags = sorted(tag_set)
+    avg_stars = round(sum(r.stars for r in ratings) / len(ratings), 1) if ratings else None
+
+    # Has the current user already rated this cafe?
+    user_rating = None
+    if current_user.is_authenticated:
+        user_rating = db.exec(
+            select(Rating).where(Rating.cafe_id == cafe_id, Rating.user_id == current_user.id)
+        ).first()
+
+    return render_template(
+        "cafe_detail.html",
+        cafe=cafe,
+        ratings=ratings,
+        username_by_id=username_by_id,
+        aggregate_tags=aggregate_tags,
+        avg_stars=avg_stars,
+        user_rating=user_rating,
+        valid_tags=sorted(VALID_TAGS),
+    )
+
+
 # ---------------------------------------------------------------------------
 # Internal API: Nominatim search proxy (CONTRACTS.md /api/cafes/search)
 # ---------------------------------------------------------------------------
