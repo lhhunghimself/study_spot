@@ -159,3 +159,4 @@ For students:
 Brew Crew is fictional. Their project (StudySpot) and team members (Maya, Devon, Priya, Jamal) are made up for teaching purposes. The technical artifacts (`app.py`, the templates, the test files) are real, runnable code — pytest passes, Nominatim API works, login works.
 
 If you copy from this repo for your own team's work, you're missing the point. The skill is producing your team's contract for your team's project — not implementing StudySpot. Cafe finders aren't on the list of seven project types. Your project is something different.
+# study_spot
